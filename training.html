@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Training Lab | WiFi Analytics</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-vis"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --bg-dark: #020617;
+            --glass-bg: rgba(15, 23, 42, 0.8);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --accent-purple: #a855f7;
+            --accent-blue: #3b82f6;
+            --text-main: #f8fafc;
+            --text-dim: #94a3b8;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Outfit', sans-serif; }
+        body { background: var(--bg-dark); color: var(--text-main); min-height: 100vh; padding: 40px; }
+
+        .bg-mesh {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; filter: blur(120px); opacity: 0.4;
+            background: radial-gradient(circle at 20% 20%, #4c1d95 0%, transparent 40%), radial-gradient(circle at 80% 80%, #1e3a8a 0%, transparent 40%);
+        }
+
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 40px; }
+        .back-link { color: var(--text-dim); text-decoration: none; display: flex; align-items: center; gap: 8px; font-weight: 600; transition: 0.3s; }
+        .back-link:hover { color: #fff; }
+
+        .lab-grid { display: grid; grid-template-columns: 1fr 1.5fr; gap: 30px; }
+        .card { background: var(--glass-bg); backdrop-filter: blur(20px); border: 1px solid var(--glass-border); border-radius: 32px; padding: 30px; }
+
+        h1 { font-size: 2rem; font-weight: 800; background: linear-gradient(to right, #fff, var(--accent-purple)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        h2 { font-size: 1.2rem; margin-bottom: 20px; display: flex; align-items: center; gap: 10px; }
+
+        .upload-area { border: 2px dashed var(--glass-border); border-radius: 20px; padding: 40px; text-align: center; cursor: pointer; transition: 0.3s; }
+        .upload-area:hover { border-color: var(--accent-purple); background: rgba(168, 85, 247, 0.05); }
+
+        .btn { background: var(--accent-purple); color: #fff; border: none; padding: 12px 24px; border-radius: 14px; font-weight: 700; cursor: pointer; width: 100%; margin-top: 20px; transition: 0.3s; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 20px rgba(168, 85, 247, 0.3); }
+
+        .status-box { background: rgba(0,0,0,0.2); border-radius: 16px; padding: 20px; margin-top: 20px; font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; }
+        .log-line { margin-bottom: 5px; color: var(--accent-blue); }
+
+        #viz-container { height: 400px; width: 100%; background: rgba(255,255,255,0.02); border-radius: 20px; }
+    </style>
+</head>
+<body>
+    <div class="bg-mesh"></div>
+
+    <header>
+        <div>
+            <a href="index.html" class="back-link"><i data-lucide="arrow-left" size="18"></i> Back to Dashboard</a>
+            <h1>AI Training Lab 🧪</h1>
+        </div>
+        <i data-lucide="brain-circuit" size="40" color="#a855f7"></i>
+    </header>
+
+    <div class="lab-grid">
+        <div class="card">
+            <h2><i data-lucide="upload-cloud"></i> 1. Upload Dataset</h2>
+            <div class="upload-area" id="dropzone">
+                <i data-lucide="file-text" size="48" style="margin-bottom: 15px; color: var(--text-dim)"></i>
+                <p>Drop your <b>data_wifi_export.csv</b> here</p>
+                <input type="file" id="fileInput" accept=".csv" style="display: none;">
+            </div>
+
+            <div id="data-info" class="status-box" style="display: none;">
+                <div class="log-line">📂 File loaded: <span id="filename">--</span></div>
+                <div class="log-line">📊 Total Rows: <span id="rowcount">0</span></div>
+            </div>
+
+            <h2 style="margin-top: 40px;"><i data-lucide="settings"></i> 2. Training</h2>
+            <p style="font-size: 0.85rem; color: var(--text-dim); margin-bottom: 20px;">
+                Model will learn to classify: <b>Normal, Congestion, and Interference</b> based on RSSI, Latency, and Loss.
+            </p>
+            <button class="btn" id="trainBtn" disabled>Start Model Training</button>
+            <button class="btn" id="downloadBtn" style="display: none; background: var(--accent-blue);">Download Trained Model</button>
+        </div>
+
+        <div class="card">
+            <h2><i data-lucide="activity"></i> 3. Training Progress</h2>
+            <div id="viz-container"></div>
+            <div class="status-box" id="console">
+                <div class="log-line">> Awaiting data...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        const dropzone = document.getElementById('dropzone');
+        const fileInput = document.getElementById('fileInput');
+        const trainBtn = document.getElementById('trainBtn');
+        const downloadBtn = document.getElementById('downloadBtn');
+        const consoleBox = document.getElementById('console');
+
+        let trainingData = null;
+        let model = null;
+
+        function log(msg, type = 'info') {
+            const line = document.createElement('div');
+            line.className = 'log-line';
+            line.innerText = `> ${msg}`;
+            consoleBox.appendChild(line);
+            consoleBox.scrollTop = consoleBox.scrollHeight;
+        }
+
+        dropzone.onclick = () => fileInput.click();
+
+        fileInput.onchange = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            document.getElementById('filename').innerText = file.name;
+            Papa.parse(file, {
+                header: true,
+                dynamicTyping: true,
+                complete: (results) => {
+                    trainingData = results.data.filter(row => row.RSSI && row.Latency);
+                    document.getElementById('rowcount').innerText = trainingData.length;
+                    document.getElementById('data-info').style.display = 'block';
+                    trainBtn.disabled = false;
+                    log(`Loaded ${trainingData.length} valid records.`);
+                }
+            });
+        };
+
+        async function train() {
+            trainBtn.disabled = true;
+            log("Building Neural Network...");
+
+            // 1. Prepare Data
+            // We'll auto-label for this demo: 0=Normal, 1=Congestion, 2=Obstruction
+            const inputs = trainingData.map(d => [
+                (d.RSSI + 100) / 100, // Normalize RSSI to 0-1
+                Math.min(d.Latency / 1000, 1), // Normalize Latency
+                d.Packet_Loss / 100 // Normalize Loss
+            ]);
+
+            const labels = trainingData.map(d => {
+                if (d.Packet_Loss > 10) return [0, 0, 1]; // Hardware/Loss
+                if (d.Latency > 200 && d.RSSI > -65) return [0, 1, 0]; // Congestion
+                return [1, 0, 0]; // Normal
+            });
+
+            const xs = tf.tensor2d(inputs);
+            const ys = tf.tensor2d(labels);
+
+            // 2. Build Model
+            model = tf.sequential();
+            model.add(tf.layers.dense({units: 12, activation: 'relu', inputShape: [3]}));
+            model.add(tf.layers.dense({units: 8, activation: 'relu'}));
+            model.add(tf.layers.dense({units: 3, activation: 'softmax'}));
+
+            model.compile({
+                optimizer: tf.train.adam(0.01),
+                loss: 'categoricalCrossentropy',
+                metrics: ['accuracy']
+            });
+
+            log("Starting training process...");
+
+            // 3. Train
+            await model.fit(xs, ys, {
+                epochs: 30,
+                callbacks: tfvis.show.fitCallbacks(
+                    document.getElementById('viz-container'),
+                    ['loss', 'acc'],
+                    { height: 400, callbacks: ['onEpochEnd'] }
+                )
+            });
+
+            log("Training complete! Model is ready.");
+            downloadBtn.style.display = 'block';
+        }
+
+        trainBtn.onclick = train;
+
+        downloadBtn.onclick = async () => {
+            await model.save('downloads://my-wifi-model');
+            log("Model files (json & weights) downloaded.");
+        };
+    </script>
+</body>
+</html>

@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WiFi Monitoring | Ultra-Premium Insight</title>
+
+    <!-- External Assets -->
+    <script src="https://cdn.jsdelivr.net/npm/mqtt/dist/mqtt.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+    <!-- Firebase SDK -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getFirestore, collection, addDoc, query, orderBy, limit, getDocs, where, serverTimestamp, writeBatch, doc, setDoc, getDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAoxDHrCrN7kC6afxqtlpD_qMmNOJp_eLw",
+            authDomain: "monitoring-wifi-1d462.firebaseapp.com",
+            projectId: "monitoring-wifi-1d462",
+            storageBucket: "monitoring-wifi-1d462.firebasestorage.app",
+            messagingSenderId: "602187394101",
+            appId: "1:602187394101:web:e99271701c96fe56bf557c",
+            measurementId: "G-G0N1Z83EHD"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+
+        window.fetchHistoricalData = async (site, rangeMinutes = 1440) => {
+            try {
+                const cutoff = new Date();
+                cutoff.setMinutes(cutoff.getMinutes() - rangeMinutes);
+                const q = query(collection(db, "wifi_logs"), where("site", "==", site), where("timestamp", ">=", cutoff), orderBy("timestamp", "asc"));
+                const snapshot = await getDocs(q);
+                return snapshot.docs.map(doc => ({ ...doc.data(), timestamp: doc.data().timestamp?.toDate() || new Date() }));
+            } catch (e) {
+                console.error("❌ DB Fetch Error:", e.message);
+                return [];
+            }
+        };
+
+        window.resetDatabase = async (site) => {
+            const currentName = localStorage.getItem(`siteName_${site}`) || site;
+            if (!confirm(`Hapus SEMUA data di ${currentName}? Tindakan ini tidak bisa dibatalkan!`)) return;
+            try {
+                const q = query(collection(db, "wifi_logs"), where("site", "==", site));
+                const snapshot = await getDocs(q);
+                const batch = writeBatch(db);
+                snapshot.docs.forEach((d) => batch.delete(d.ref));
+                await batch.commit();
+                alert(`✅ Data ${currentName} berhasil direset!`);
+                location.reload();
+            } catch (e) {
+                console.error("❌ Reset Error:", e.message);
+                alert("Gagal meriset data.");
+            }
+        };
+
+        window.saveWifiLog = async (data) => {
+            try {
+                await addDoc(collection(db, "wifi_logs"), {
+                    site: data.site,
+                    rssi: data.rssi,
+                    latency: data.latency,
+                    packet_loss: data.packet_loss,
+                    status: data.status,
+                    timestamp: serverTimestamp()
+                });
+                console.log("✅ Data berhasil disimpan ke Firestore langsung dari browser!");
+            } catch (e) {
+                console.error("❌ Gagal menyimpan data ke Firestore:", e.message);
+            }
+        };
+
+        window.saveSiteConfig = async (siteId, name) => {
+            try {
+                const nodeName = siteId === 'site1' ? 'IOT-NODE-001' : siteId === 'site2' ? 'IOT-NODE-002' : 'IOT-NODE-003';
+                await setDoc(doc(db, "site_configs", siteId), {
+                    name: name,
+                    node: nodeName
+                }, { merge: true });
+                console.log(`✅ Nama site ${siteId} berhasil disinkronkan ke Firestore!`);
+            } catch (e) {
+                console.error("❌ Gagal menyinkronkan nama site ke Firestore:", e.message);
+            }
+        };
+
+        window.syncSiteNamesFromFirestore = async (siteNamesObj, callback) => {
+            try {
+                for (let i = 1; i <= 3; i++) {
+                    const siteId = `site${i}`;
+                    const docSnap = await getDoc(doc(db, "site_configs", siteId));
+                    if (docSnap.exists()) {
+                        const data = docSnap.data();
+                        if (data.name) {
+                            siteNamesObj[siteId] = data.name;
+                            localStorage.setItem(`siteName_${siteId}`, data.name);
+                        }
+                    } else {
+                        const defaultNames = { site1: 'Site Alpha', site2: 'Site Bravo', site3: 'Site Gamma' };
+                        const defaultName = defaultNames[siteId];
+                        const nodeName = i === 1 ? 'IOT-NODE-001' : i === 2 ? 'IOT-NODE-002' : 'IOT-NODE-003';
+                        await setDoc(doc(db, "site_configs", siteId), { name: defaultName, node: nodeName });
+                    }
+                }
+                if (typeof callback === 'function') callback();
+            } catch (e) {
+                console.error("❌ Gagal sinkronisasi nama site dari Firestore:", e.message);
+            }
+        };
+    </script>
+
+    <style>
+        :root {
+            --bg-dark: #030712;
+            --glass-bg: rgba(17, 24, 39, 0.7);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --accent-green: #10b981;
+            --accent-red: #ef4444;
+            --accent-blue: #3b82f6;
+            --accent-gold: #f59e0b;
+            --text-primary: #f9fafb;
+            --text-secondary: #9ca3af;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Outfit', sans-serif; -webkit-font-smoothing: antialiased; }
+        body { background: var(--bg-dark); color: var(--text-primary); min-height: 100vh; overflow-x: hidden; padding: 30px; }
+
+        .bg-mesh {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: -1; filter: blur(100px); opacity: 0.5;
+            background: radial-gradient(circle at 10% 10%, #1e1b4b 0%, transparent 40%), radial-gradient(circle at 90% 90%, #1e3a8a 0%, transparent 40%), radial-gradient(circle at 50% 50%, #312e81 0%, transparent 40%);
+            animation: pulseBg 15s infinite alternate ease-in-out;
+        }
+        @keyframes pulseBg { 0% { transform: scale(1) rotate(0deg); } 100% { transform: scale(1.2) rotate(5deg); } }
+
+        header {
+            display: flex; justify-content: space-between; align-items: center; padding: 25px 40px; margin-bottom: 50px;
+            background: var(--glass-bg); backdrop-filter: blur(30px); border: 1px solid var(--glass-border); border-radius: 30px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+        }
+
+        .logo-area { display: flex; align-items: center; gap: 20px; }
+        .logo-area h1 { font-size: 1.6rem; font-weight: 800; letter-spacing: -0.5px; background: linear-gradient(135deg, #fff 30%, #6366f1 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+
+        .ticker-bar { display: flex; gap: 40px; font-family: 'JetBrains Mono', monospace; font-size: 0.85rem; }
+        .ticker-item { display: flex; align-items: center; gap: 10px; }
+        .tick-label { color: var(--text-secondary); text-transform: uppercase; font-size: 0.7rem; }
+        .tick-val { font-weight: 700; color: var(--accent-gold); }
+
+        .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent-red); transition: all 0.5s; }
+        .dot.online { background: var(--accent-green); box-shadow: 0 0 15px var(--accent-green); }
+
+        .dashboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(500px, 1fr)); gap: 30px; max-width: 1700px; margin: 0 auto; }
+        .card { background: var(--glass-bg); backdrop-filter: blur(20px); border: 1px solid var(--glass-border); border-radius: 40px; padding: 35px; transition: all 0.5s cubic-bezier(0.19, 1, 0.22, 1); position: relative; overflow: hidden; display: flex; flex-direction: column; }
+        .card:hover { transform: translateY(-8px); border-color: rgba(255, 255, 255, 0.2); box-shadow: 0 30px 60px rgba(0, 0, 0, 0.5); }
+
+        .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; }
+        .site-info h2 { font-size: 1.5rem; font-weight: 700; color: #fff; }
+        .site-info p { font-size: 0.8rem; color: var(--text-secondary); margin-top: 5px; letter-spacing: 1px; }
+
+        .header-actions { display: flex; align-items: center; gap: 15px; }
+        .btn-reset, .btn-edit { background: rgba(255, 255, 255, 0.05); border: 1px solid var(--glass-border); color: var(--text-secondary); padding: 8px; border-radius: 12px; cursor: pointer; transition: 0.3s; display: flex; align-items: center; justify-content: center; }
+        .btn-reset:hover { background: var(--accent-red); color: #fff; }
+        .btn-edit:hover { background: var(--accent-blue); color: #fff; }
+
+        .time-filters { display: flex; background: rgba(255, 255, 255, 0.04); padding: 5px; border-radius: 15px; border: 1px solid var(--glass-border); }
+        .filter-btn { background: transparent; border: none; color: var(--text-secondary); padding: 8px 16px; font-size: 0.75rem; font-weight: 700; cursor: pointer; border-radius: 12px; transition: all 0.3s ease; }
+        .filter-btn.active { background: #fff; color: #000; box-shadow: 0 5px 15px rgba(255, 255, 255, 0.3); }
+
+        .stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 25px; }
+        .stat-card { background: rgba(255, 255, 255, 0.03); border: 1px solid var(--glass-border); padding: 15px; border-radius: 20px; }
+        .stat-label { font-size: 0.65rem; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; }
+        .stat-value { font-size: 1.2rem; font-weight: 700; font-family: 'JetBrains Mono', monospace; color: #fff; }
+
+        .chart-main { height: 280px; margin-bottom: 20px; position: relative; }
+
+        .log-table-container { border-top: 1px solid var(--glass-border); padding-top: 20px; margin-top: 10px; }
+        .log-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .log-header h3 { font-size: 0.85rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 1px; }
+
+        .log-table { width: 100%; border-collapse: collapse; font-size: 0.75rem; font-family: 'JetBrains Mono', monospace; }
+        .log-table th { text-align: left; color: var(--text-secondary); padding: 10px; border-bottom: 1px solid var(--glass-border); }
+        .log-table td { padding: 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.03); }
+
+        .status-badge { padding: 2px 8px; border-radius: 6px; font-size: 0.65rem; font-weight: 700; }
+        .status-badge.normal { background: rgba(16, 185, 129, 0.1); color: var(--accent-green); }
+        .status-badge.gangguan { background: rgba(239, 68, 68, 0.1); color: var(--accent-red); }
+
+        .ml-diagnosis {
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 4px 10px;
+            border-radius: 8px;
+            margin-top: 8px;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            background: rgba(255, 255, 255, 0.02);
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .ml-diagnosis.stable { background: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.2); color: var(--accent-green); }
+        .ml-diagnosis.active-users { background: rgba(245, 158, 11, 0.08); border-color: rgba(245, 158, 11, 0.2); color: var(--accent-gold); }
+        .ml-diagnosis.ap-overload { background: rgba(239, 68, 68, 0.08); border-color: rgba(239, 68, 68, 0.2); color: var(--accent-red); }
+        .ml-diagnosis.transmission { background: rgba(168, 85, 247, 0.08); border-color: rgba(168, 85, 247, 0.2); color: #c084fc; }
+        .ml-diagnosis.traffic-full { background: rgba(236, 72, 153, 0.08); border-color: rgba(236, 72, 153, 0.2); color: #f472b6; }
+        .ml-diagnosis.high-noise { background: rgba(6, 182, 212, 0.08); border-color: rgba(6, 182, 212, 0.2); color: #22d3ee; }
+
+        .fade-in { animation: fadeIn 0.8s ease forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+
+        @media (max-width: 800px) { .dashboard-grid { grid-template-columns: 1fr; } header { flex-direction: column; gap: 25px; padding: 20px; } .ticker-bar { display: none; } }
+    </style>
+</head>
+<body>
+    <div class="bg-mesh"></div>
+
+    <header class="fade-in">
+        <div class="logo-area">
+            <img src="logo.png" alt="Logo" style="height: 80px; width: auto; border-radius: 12px;">
+            <h1>MONITORING WIFI MULTI SITE</h1>
+        </div>
+        <div class="ticker-bar">
+            <div class="ticker-item"><span class="tick-label" id="tick-label-1">site 1</span><span class="tick-val" id="tick1">--</span></div>
+            <div class="ticker-item"><span class="tick-label" id="tick-label-2">site 2</span><span class="tick-val" id="tick2">--</span></div>
+            <div class="ticker-item"><span class="tick-label" id="tick-label-3">site 3</span><span class="tick-val" id="tick3">--</span></div>
+            <div class="ticker-item"><div id="mqtt-dot" class="dot"></div><span class="tick-label" style="font-weight: 700; color: #fff;">LIVE</span></div>
+        </div>
+    </header>
+
+    <div class="dashboard-grid">
+        <!-- SITE 1 -->
+        <div class="card fade-in" style="animation-delay: 0.1s;">
+            <div class="card-header">
+                <div class="site-info">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <h2 id="site-title-1">Site Alpha</h2>
+                        <button class="btn-edit" onclick="window.renameSite('site1')" title="Ganti Nama">
+                            <i data-lucide="edit-3" size="14"></i>
+                        </button>
+                    </div>
+                    <p>IOT-NODE-001</p>
+                    <div class="ml-diagnosis stable" id="ml-diagnosis-1">Diagnosis: Jaringan stabil</div>
+                </div>
+                <div class="header-actions">
+                    <div class="time-filters">
+                        <button class="filter-btn" onclick="setTimeRange(1, 10, event)">10M</button>
+                        <button class="filter-btn" onclick="setTimeRange(1, 60, event)">1H</button>
+                        <button class="filter-btn active" onclick="setTimeRange(1, 1440, event)">1D</button>
+                    </div>
+                    <button class="btn-reset" onclick="window.downloadCSV('site1')" title="Unduh CSV" style="color: var(--accent-blue); background: rgba(59, 130, 246, 0.1); border-color: rgba(59, 130, 246, 0.2);">
+                        <i data-lucide="download" size="18"></i>
+                    </button>
+                    <button class="btn-reset" onclick="window.resetDatabase('site1')" title="Reset Data">
+                        <i data-lucide="trash-2" size="18"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="stats-grid">
+                <div class="stat-card"><div class="stat-label"><i data-lucide="wifi" size="14"></i> RSSI</div><div class="stat-value" id="rssi1">--</div></div>
+                <div class="stat-card"><div class="stat-label"><i data-lucide="zap" size="14"></i> Latency</div><div class="stat-value" id="ping1">--</div></div>
+                <div class="stat-card"><div class="stat-label"><i data-lucide="alert-circle" size="14"></i> Loss</div><div class="stat-value" id="loss1">--</div></div>
+            </div>
+            <div class="chart-main"><canvas id="mainChart1"></canvas></div>
+            <div class="log-table-container">
+                <div class="log-header"><h3>Live Data Log</h3><i data-lucide="scroll-text" size="16" color="#9ca3af"></i></div>
+                <table class="log-table"><thead><tr><th>Time</th><th>RSSI</th><th>Ping</th><th>Status</th><th>Diagnosis (ML)</th></tr></thead><tbody id="log-body-1"></tbody></table>
+            </div>
+        </div>
+
+        <!-- SITE 2 -->
+        <div class="card fade-in" style="animation-delay: 0.2s;">
+            <div class="card-header">
+                <div class="site-info">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <h2 id="site-title-2">Site Bravo</h2>
+                        <button class="btn-edit" onclick="window.renameSite('site2')" title="Ganti Nama">
+                            <i data-lucide="edit-3" size="14"></i>
+                        </button>
+                    </div>
+                    <p>IOT-NODE-002</p>
+                    <div class="ml-diagnosis stable" id="ml-diagnosis-2">Diagnosis: Jaringan stabil</div>
+                </div>
+                <div class="header-actions">
+                    <div class="time-filters">
+                        <button class="filter-btn" onclick="setTimeRange(2, 10, event)">10M</button>
+                        <button class="filter-btn" onclick="setTimeRange(2, 60, event)">1H</button>
+                        <button class="filter-btn active" onclick="setTimeRange(2, 1440, event)">1D</button>
+                    </div>
+                    <button class="btn-reset" onclick="window.downloadCSV('site2')" title="Unduh CSV" style="color: var(--accent-blue); background: rgba(59, 130, 246, 0.1); border-color: rgba(59, 130, 246, 0.2);">
+                        <i data-lucide="download" size="18"></i>
+                    </button>
+                    <button class="btn-reset" onclick="window.resetDatabase('site2')" title="Reset Data">
+                        <i data-lucide="trash-2" size="18"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="stats-grid">
+                <div class="stat-card"><div class="stat-label"><i data-lucide="wifi" size="14"></i> RSSI</div><div class="stat-value" id="rssi2">--</div></div>
+                <div class="stat-card"><div class="stat-label"><i data-lucide="zap" size="14"></i> Latency</div><div class="stat-value" id="ping2">--</div></div>
+                <div class="stat-card"><div class="stat-label"><i data-lucide="alert-circle" size="14"></i> Loss</div><div class="stat-value" id="loss2">--</div></div>
+            </div>
+            <div class="chart-main"><canvas id="mainChart2"></canvas></div>
+            <div class="log-table-container">
+                <div class="log-header"><h3>Live Data Log</h3><i data-lucide="scroll-text" size="16" color="#9ca3af"></i></div>
+                <table class="log-table"><thead><tr><th>Time</th><th>RSSI</th><th>Ping</th><th>Status</th><th>Diagnosis (ML)</th></tr></thead><tbody id="log-body-2"></tbody></table>
+            </div>
+        </div>
+
+        <!-- SITE 3 -->
+        <div class="card fade-in" style="animation-delay: 0.3s;">
+            <div class="card-header">
+                <div class="site-info">
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <h2 id="site-title-3">Site Gamma</h2>
+                        <button class="btn-edit" onclick="window.renameSite('site3')" title="Ganti Nama">
+                            <i data-lucide="edit-3" size="14"></i>
+                        </button>
+                    </div>
+                    <p>IOT-NODE-003</p>
+                    <div class="ml-diagnosis stable" id="ml-diagnosis-3">Diagnosis: Jaringan stabil</div>
+                </div>
+                <div class="header-actions">
+                    <div class="time-filters">
+                        <button class="filter-btn" onclick="setTimeRange(3, 10, event)">10M</button>
+                        <button class="filter-btn" onclick="setTimeRange(3, 60, event)">1H</button>
+                        <button class="filter-btn active" onclick="setTimeRange(3, 1440, event)">1D</button>
+                    </div>
+                    <button class="btn-reset" onclick="window.downloadCSV('site3')" title="Unduh CSV" style="color: var(--accent-blue); background: rgba(59, 130, 246, 0.1); border-color: rgba(59, 130, 246, 0.2);">
+                        <i data-lucide="download" size="18"></i>
+                    </button>
+                    <button class="btn-reset" onclick="window.resetDatabase('site3')" title="Reset Data">
+                        <i data-lucide="trash-2" size="18"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="stats-grid">
+                <div class="stat-card"><div class="stat-label"><i data-lucide="wifi" size="14"></i> RSSI</div><div class="stat-value" id="rssi3">--</div></div>
+                <div class="stat-card"><div class="stat-label"><i data-lucide="zap" size="14"></i> Latency</div><div class="stat-value" id="ping3">--</div></div>
+                <div class="stat-card"><div class="stat-label"><i data-lucide="alert-circle" size="14"></i> Loss</div><div class="stat-value" id="loss3">--</div></div>
+            </div>
+            <div class="chart-main"><canvas id="mainChart3"></canvas></div>
+            <div class="log-table-container">
+                <div class="log-header"><h3>Live Data Log</h3><i data-lucide="scroll-text" size="16" color="#9ca3af"></i></div>
+                <table class="log-table"><thead><tr><th>Time</th><th>RSSI</th><th>Ping</th><th>Status</th><th>Diagnosis (ML)</th></tr></thead><tbody id="log-body-3"></tbody></table>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        // Site Name Management
+        const siteNames = {
+            site1: localStorage.getItem('siteName_site1') || 'Site Alpha',
+            site2: localStorage.getItem('siteName_site2') || 'Site Bravo',
+            site3: localStorage.getItem('siteName_site3') || 'Site Gamma'
+        };
+
+        function updateSiteDisplayNames() {
+            for (let i = 1; i <= 3; i++) {
+                const name = siteNames[`site${i}`];
+                document.getElementById(`site-title-${i}`).innerText = name;
+                document.getElementById(`tick-label-${i}`).innerText = name;
+            }
+        }
+
+        window.renameSite = async (siteId) => {
+            const currentName = siteNames[siteId];
+            const newName = prompt(`Masukkan nama baru untuk ${currentName}:`, currentName);
+            if (newName && newName.trim() !== "") {
+                const trimmedName = newName.trim();
+                siteNames[siteId] = trimmedName;
+                localStorage.setItem(`siteName_${siteId}`, trimmedName);
+                updateSiteDisplayNames();
+                
+                // Simpan ke Firestore agar server.js dapat mendengarnya secara real-time
+                if (typeof window.saveSiteConfig === 'function') {
+                    await window.saveSiteConfig(siteId, trimmedName);
+                }
+            }
+        };
+
+        // MQTT
+        const client = mqtt.connect('wss://e27b7e05553246b49e9b168bbe79a965.s1.eu.hivemq.cloud:8884/mqtt', { username: 'teguh', password: 'Teguh123', reconnectPeriod: 2000 });
+        client.on('connect', () => { document.getElementById('mqtt-dot').classList.add('online'); client.subscribe('wifi/#'); });
+
+        const charts = {};
+        function createMainChart(id, color) {
+            const ctx = document.getElementById(id).getContext('2d');
+            const glow = ctx.createLinearGradient(0, 0, 0, 300);
+            glow.addColorStop(0, color + '44'); glow.addColorStop(1, color + '00');
+            return new Chart(ctx, {
+                type: 'line',
+                data: { labels: [], datasets: [{ data: [], borderColor: color, borderWidth: 3, pointRadius: 0, pointHoverRadius: 6, pointBackgroundColor: color, pointBorderColor: '#fff', fill: true, backgroundColor: glow, tension: 0.4 }] },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { mode: 'index', intersect: false, backgroundColor: 'rgba(17, 24, 39, 0.9)', titleFont: { size: 12, weight: '700' }, bodyFont: { size: 12 }, padding: 15, borderRadius: 15, displayColors: false } }, scales: { y: { grid: { color: 'rgba(255,255,255,0.05)', drawBorder: false }, ticks: { color: '#9ca3af', font: { size: 10 } } }, x: { grid: { display: false }, ticks: { color: '#9ca3af', font: { size: 9 }, maxTicksLimit: 6 } } } }
+            });
+        }
+
+        for (let i = 1; i <= 3; i++) {
+            const color = i === 1 ? '#10b981' : i === 2 ? '#3b82f6' : '#fbbf24';
+            charts[`main${i}`] = createMainChart(`mainChart${i}`, color);
+        }
+
+        function getMLDiagnosis(rssi, latency, loss) {
+            rssi = parseFloat(rssi);
+            latency = parseFloat(latency);
+            loss = parseFloat(loss);
+
+            if (rssi <= -70 && loss >= 10) {
+                return { text: "Noise tinggi / sinyal fluktuatif", class: "high-noise" };
+            }
+            if (rssi <= -75 && loss >= 5) {
+                return { text: "Gangguan transmisi", class: "transmission" };
+            }
+            if (latency >= 400 && loss >= 6 && rssi >= -60) {
+                return { text: "Trafik penuh", class: "traffic-full" };
+            }
+            if (latency >= 280 && loss >= 3) {
+                return { text: "AP terlalu banyak client", class: "ap-overload" };
+            }
+            if (latency >= 150) {
+                return { text: "Banyak pengguna aktif", class: "active-users" };
+            }
+            return { text: "Jaringan stabil", class: "stable" };
+        }
+
+        async function setTimeRange(siteNo, minutes, event) {
+            if (event && event.target) {
+                const card = event.target.closest('.card');
+                if (card) {
+                    const btns = card.querySelectorAll('.filter-btn');
+                    btns.forEach(b => b.classList.remove('active'));
+                    event.target.classList.add('active');
+                }
+            }
+
+            const historicalData = await window.fetchHistoricalData(`site${siteNo}`, minutes);
+            const main = charts[`main${siteNo}`];
+            main.data.labels = historicalData.map(d => d.timestamp.toLocaleTimeString());
+            main.data.datasets[0].data = historicalData.map(d => d.rssi);
+            main.update();
+
+            const logBody = document.getElementById(`log-body-${siteNo}`);
+            logBody.innerHTML = '';
+            historicalData.slice(-5).reverse().forEach(d => addLogRow(siteNo, { time: d.timestamp.toLocaleTimeString(), rssi: d.rssi, latency: d.latency, packet_loss: d.packet_loss, status: d.status }));
+
+            // Update ML diagnosis badge with latest historical point
+            if (historicalData.length > 0) {
+                const latest = historicalData[historicalData.length - 1];
+                const diag = getMLDiagnosis(latest.rssi, latest.latency, latest.packet_loss || 0);
+                const diagEl = document.getElementById(`ml-diagnosis-${siteNo}`);
+                if (diagEl) {
+                    diagEl.className = `ml-diagnosis ${diag.class}`;
+                    diagEl.innerText = diag.text;
+                }
+            }
+        }
+
+        function addLogRow(siteNo, data) {
+            const logBody = document.getElementById(`log-body-${siteNo}`);
+            const row = document.createElement('tr');
+            const statusClass = data.status === 'NORMAL' ? 'normal' : 'gangguan';
+            const diag = getMLDiagnosis(data.rssi, data.latency, data.packet_loss || 0);
+            row.innerHTML = `<td>${data.time}</td><td>${data.rssi} dBm</td><td>${data.latency} ms</td><td><span class="status-badge ${statusClass}">${data.status}</span></td><td><span class="ml-diagnosis ${diag.class}" style="margin-top: 0; font-size: 0.65rem; padding: 2px 8px;">${diag.text}</span></td>`;
+            logBody.insertBefore(row, logBody.firstChild);
+            if (logBody.children.length > 5) logBody.removeChild(logBody.lastChild);
+        }
+
+        function updateDashboardUI(data) {
+            const no = data.site === 'site1' ? 1 : data.site === 'site2' ? 2 : data.site === 'site3' ? 3 : 1;
+
+            // Update Stats
+            document.getElementById(`tick${no}`).innerText = `${data.rssi} dBm`;
+            document.getElementById(`rssi${no}`).innerText = `${data.rssi} dBm`;
+            document.getElementById(`ping${no}`).innerText = `${data.latency} ms`;
+            document.getElementById(`loss${no}`).innerText = `${data.packet_loss} %`;
+
+            // Live ML Diagnosis
+            const diag = getMLDiagnosis(data.rssi, data.latency, data.packet_loss);
+            const diagEl = document.getElementById(`ml-diagnosis-${no}`);
+            if (diagEl) {
+                diagEl.className = `ml-diagnosis ${diag.class}`;
+                diagEl.innerText = diag.text;
+            }
+
+            // Live Append Chart
+            const main = charts[`main${no}`];
+            const time = new Date().toLocaleTimeString();
+            main.data.labels.push(time); main.data.datasets[0].data.push(data.rssi);
+            if (main.data.labels.length > 50) { main.data.labels.shift(); main.data.datasets[0].data.shift(); }
+            main.update('none');
+            addLogRow(no, { time: time, rssi: data.rssi, latency: data.latency, packet_loss: data.packet_loss, status: data.status });
+
+            // Simpan langsung ke Firestore dari browser
+            if (typeof window.saveWifiLog === 'function') {
+                window.saveWifiLog(data);
+            }
+        }
+
+        window.downloadCSV = async (siteId) => {
+            const currentName = siteNames[siteId];
+            const data = await window.fetchHistoricalData(siteId, 10080); // Get last 1 week
+            if (data.length === 0) { alert("Tidak ada data untuk diunduh."); return; }
+
+            let csv = "Timestamp,RSSI,Latency,Packet Loss,Status,Diagnosis (ML)\n";
+            data.forEach(d => {
+                const diag = getMLDiagnosis(d.rssi, d.latency, d.packet_loss || 0);
+                csv += `${d.timestamp.toISOString()},${d.rssi},${d.latency},${d.packet_loss},${d.status},"${diag.text}"\n`;
+            });
+
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.setAttribute('href', url);
+            a.setAttribute('download', `data_wifi_${currentName.replace(/\s+/g, '_')}_${new Date().toLocaleDateString()}.csv`);
+            a.click();
+        };
+
+        client.on('message', (t, m) => { try { updateDashboardUI(JSON.parse(m.toString())); } catch (e) { console.error(e); } });
+        window.addEventListener('load', () => { 
+            updateSiteDisplayNames(); 
+            if (typeof window.syncSiteNamesFromFirestore === 'function') {
+                window.syncSiteNamesFromFirestore(siteNames, updateSiteDisplayNames);
+            }
+            setTimeout(() => { for (let i = 1; i <= 3; i++) setTimeRange(i, 1440); }, 1500); 
+        });
+    </script>
+</body>
+</html>
